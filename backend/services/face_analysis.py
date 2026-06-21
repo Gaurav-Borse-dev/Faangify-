@@ -1,13 +1,19 @@
 """
 Face and behavior analysis for mock interviews using MediaPipe and OpenCV
 """
-import cv2
+try:
+    import cv2
+    OPENCV_AVAILABLE = True
+except ImportError:
+    OPENCV_AVAILABLE = False
+    print("Warning: OpenCV (cv2) not available. Face analysis will use fallback mode.")
+
 import numpy as np
 from typing import Dict, Optional
 
 try:
     import mediapipe as mp
-    MEDIAPIPE_AVAILABLE = True
+    MEDIAPIPE_AVAILABLE = True if OPENCV_AVAILABLE else False
 except ImportError:
     MEDIAPIPE_AVAILABLE = False
     print("Warning: MediaPipe not available. Face analysis will use fallback mode.")
@@ -43,7 +49,7 @@ class FaceAnalyzer:
         Returns:
             Dictionary with analysis results
         """
-        if not MEDIAPIPE_AVAILABLE or frame is None:
+        if not OPENCV_AVAILABLE or not MEDIAPIPE_AVAILABLE or frame is None:
             return self._fallback_analysis()
         
         try:
@@ -201,6 +207,9 @@ class FaceAnalyzer:
         Returns:
             Aggregated analysis results
         """
+        if not OPENCV_AVAILABLE:
+            return self._fallback_video_analysis()
+            
         try:
             cap = cv2.VideoCapture(video_path)
             
@@ -241,6 +250,7 @@ class FaceAnalyzer:
                     poses.append(result['head_pose'])
                     analyzed_frames += 1
             
+            fps = cap.get(cv2.CAP_PROP_FPS)
             cap.release()
             
             if analyzed_frames == 0:
@@ -263,6 +273,8 @@ class FaceAnalyzer:
                 nervousness = min(100, std_dev * 2)
             else:
                 nervousness = 30
+                
+            duration_seconds = frame_count / fps if fps > 0 else 0
             
             return {
                 'eye_contact': round(avg_eye_contact, 2),
@@ -272,7 +284,8 @@ class FaceAnalyzer:
                 'engagement_level': round(engagement, 2),
                 'nervousness_indicators': round(nervousness, 2),
                 'frames_analyzed': analyzed_frames,
-                'total_frames': frame_count
+                'total_frames': frame_count,
+                'duration_seconds': float(duration_seconds)
             }
             
         except Exception as e:
@@ -288,6 +301,7 @@ class FaceAnalyzer:
             'posture_score': 70 + np.random.randint(-5, 15),
             'engagement_level': 72 + np.random.randint(-5, 13),
             'nervousness_indicators': 25 + np.random.randint(-5, 15),
+            'duration_seconds': 45.0,
             'note': 'Fallback analysis used'
         }
 

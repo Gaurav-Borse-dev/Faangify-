@@ -118,16 +118,31 @@ def transcribe_with_openai_api(file_path: str) -> str:
     try:
         import openai
         
-        openai.api_key = os.getenv('OPENAI_API_KEY')
-        
-        with open(file_path, 'rb') as audio_file:
-            transcript = openai.Audio.transcribe(
-                model="whisper-1",
-                file=audio_file
-            )
-        
-        return transcript['text']
-        
+        api_key = os.getenv('OPENAI_API_KEY')
+        if not api_key:
+            return "[OpenAI API key not configured]"
+            
+        # Check if it's the newer v1.x SDK
+        if hasattr(openai, 'OpenAI'):
+            client = openai.OpenAI(api_key=api_key)
+            with open(file_path, 'rb') as audio_file:
+                transcript = client.audio.transcriptions.create(
+                    model="whisper-1",
+                    file=audio_file
+                )
+            return transcript.text
+        else:
+            # Old v0.x SDK
+            openai.api_key = api_key
+            with open(file_path, 'rb') as audio_file:
+                transcript = openai.Audio.transcribe(
+                    model="whisper-1",
+                    file=audio_file
+                )
+            return transcript['text']
+            
+    except ImportError:
+        return "[OpenAI library not installed - run pip install openai]"
     except Exception as e:
         return f"[API transcription error: {str(e)}]"
 

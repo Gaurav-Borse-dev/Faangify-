@@ -6,6 +6,7 @@ from datetime import datetime
 from models.database import get_db
 from models.interview_model import InterviewSession, InterviewReport
 from services.voice_analysis import analyze_audio_file, transcribe_audio, analyze_transcript, calculate_voice_score
+from services.face_analysis import analyze_interview_video
 
 interview_bp = Blueprint('interview', __name__, url_prefix='/api/interview')
 
@@ -128,31 +129,70 @@ def analyze_interview():
         if not session or session['user_id'] != user_id:
             return jsonify({'error': 'Session not found'}), 404
         
-        # Get audio file path
+        # Get audio/video file path
         audio_path = session.get('audio_path')
-        
         if not audio_path or not os.path.exists(audio_path):
-            return jsonify({'error': 'Audio file not found'}), 404
+            audio_path = session.get('video_path')
+            
+        if not audio_path or not os.path.exists(audio_path):
+            return jsonify({'error': 'Audio or video file not found'}), 404
+            
+        # Behavior metrics (use real video analysis if video exists)
+        video_path = session.get('video_path')
+        behavior_metrics = {
+            'eye_contact_score': 75,
+            'posture_score': 80,
+            'confidence_score': 70,
+            'smile_frequency': 65,
+            'engagement_level': 72,
+            'nervousness_indicators': 25,
+            'note': 'No video recording found for analysis'
+        }
         
+        video_duration = 0
+        if video_path and os.path.exists(video_path):
+            try:
+                print(f"Running MediaPipe/OpenCV video analysis on {video_path}...")
+                video_analysis = analyze_interview_video(video_path)
+                behavior_metrics = {
+                    'eye_contact_score': video_analysis.get('eye_contact', 75),
+                    'posture_score': video_analysis.get('posture_score', 80),
+                    'confidence_score': video_analysis.get('confidence_score', 70),
+                    'smile_frequency': video_analysis.get('smile_frequency', 65),
+                    'engagement_level': video_analysis.get('engagement_level', 72),
+                    'nervousness_indicators': video_analysis.get('nervousness_indicators', 25),
+                    'note': video_analysis.get('note', 'Video analyzed successfully')
+                }
+                video_duration = video_analysis.get('duration_seconds', 0)
+            except Exception as face_err:
+                print(f"Face analysis service error: {face_err}")
+                behavior_metrics['note'] = f'Video analysis failed: {str(face_err)}'
+
         # Analyze audio
         audio_analysis = analyze_audio_file(audio_path)
         
-        # Transcribe audio
-        transcript = transcribe_audio(audio_path, use_whisper_api=False)
+        # Transcribe audio using Whisper API if OpenAI API key is configured
+        use_whisper_api = bool(os.getenv('OPENAI_API_KEY'))
+        print(f"Transcribing audio (use_whisper_api={use_whisper_api})...")
+        transcript = transcribe_audio(audio_path, use_whisper_api=use_whisper_api)
+        print(f"Transcription complete: '{transcript[:100]}...'")
         
         # Analyze transcript
         transcript_analysis = analyze_transcript(transcript)
         
+        # If audio_analysis has 0 duration but we got a valid video_duration, use it
+        if audio_analysis.get('duration_seconds', 0) == 0 and video_duration > 0:
+            audio_analysis['duration_seconds'] = video_duration
+            
+        # If duration is still 0, estimate based on transcript word count so WPM is not 0
+        if audio_analysis.get('duration_seconds', 0) == 0:
+            word_count = transcript_analysis.get('word_count', 0)
+            estimated_duration = max(5.0, (word_count / 140.0) * 60.0) if word_count > 0 else 10.0
+            audio_analysis['duration_seconds'] = estimated_duration
+            audio_analysis['note'] = 'Duration estimated from transcript word count'
+        
         # Calculate scores
         voice_score = calculate_voice_score(audio_analysis, transcript_analysis)
-        
-        # Behavior metrics (placeholder - would use video analysis)
-        behavior_metrics = {
-            'eye_contact_score': 75,  # Placeholder
-            'posture_score': 80,
-            'confidence_score': 70,
-            'note': 'Video analysis requires additional processing'
-        }
         
         # Generate overall assessment
         overall_score = (
