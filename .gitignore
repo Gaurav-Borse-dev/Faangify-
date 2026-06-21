@@ -1,0 +1,48 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvsca*
+*.njsproj
+*.sln
+*.sw?
+
+# Custom temporary/run logs
+/browser_errors.txt
+/browser_errors_8080.txt
+/errors_output.txt
+/get_errors.js
+/get_errors_8080.js
+/vite_8080.txt
+/vite_output.txt
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Production build output
+build/
+dist/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+
