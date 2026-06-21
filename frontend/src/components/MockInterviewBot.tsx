@@ -174,6 +174,16 @@ export function MockInterviewBot({ selectedCompany = "Google", onBack }: MockInt
     engagement: 0
   });
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [mediaStream, setMediaStream] = useState<MediaStream | null>(null);
+
+  // Set video source when phase changes to recording and stream is available
+  useEffect(() => {
+    if (currentPhase === 'recording' && videoRef.current && mediaStream) {
+      console.log('Binding camera stream to video element in recording phase.');
+      videoRef.current.srcObject = mediaStream;
+      videoRef.current.play().catch(err => console.log('Video play error:', err));
+    }
+  }, [currentPhase, mediaStream]);
 
   const mapReportToFeedback = (report: any): InterviewFeedback => {
     const voiceBreakdown = report.voice_score?.breakdown || {};
@@ -271,25 +281,7 @@ export function MockInterviewBot({ selectedCompany = "Google", onBack }: MockInt
       console.log('Video tracks:', stream.getVideoTracks());
       
       mediaStreamRef.current = stream;
-      
-      // Force update to ensure video element is rendered
-      if (videoRef.current) {
-        console.log('Setting video srcObject');
-        videoRef.current.srcObject = stream;
-        
-        // Mark video as ready immediately to show video element
-        setVideoReady(true);
-        
-        // Try to play the video
-        const playPromise = videoRef.current.play();
-        if (playPromise !== undefined) {
-          playPromise.then(() => {
-            console.log('Video is playing');
-          }).catch(e => {
-            console.log('Play promise error:', e);
-          });
-        }
-      }
+      setMediaStream(stream);
       
       // Force re-render to update the UI
       setCameraPermissionGranted(true);
@@ -319,6 +311,7 @@ export function MockInterviewBot({ selectedCompany = "Google", onBack }: MockInt
     }
     
     setIsCameraActive(false);
+    setMediaStream(null);
   };
 
   const startFacialAnalysis = () => {
