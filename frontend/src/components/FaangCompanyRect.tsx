@@ -1,7 +1,7 @@
 import { Card } from "./ui/card";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
-import { ImageWithFallback } from "./figma/ImageWithFallback";
+import { ImageWithFallback } from "./faang/ImageWithFallback";
 import { ArrowRight, Code, Clock, Target, TrendingUp } from "lucide-react";
 
 interface FaangCompanyRectProps {
