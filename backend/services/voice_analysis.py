@@ -4,7 +4,10 @@ Voice and audio analysis for mock interviews
 import os
 import re
 from typing import Dict, List
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 
 def analyze_audio_file(file_path: str) -> Dict:

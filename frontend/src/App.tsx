@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { authAPI } from "./utils/api";
+import { authAPI, progressAPI } from "./utils/api";
 import { AuthPage } from "./components/AuthPage";
 import { CompanyCard } from "./components/CompanyCard";
 import { FaangCompanyRect } from "./components/FaangCompanyRect";
@@ -157,6 +157,28 @@ export default function App() {
   const [resumeAnalysis, setResumeAnalysis] = useState<any>(null);
   const [userProfile, setUserProfile] = useState<any>(null);
 
+  const fetchAndSyncProgress = async () => {
+    try {
+      const progressRes = await progressAPI.getProgress();
+      if (progressRes && progressRes.progress) {
+        const completedQuestions = progressRes.progress.map((p: any) => p.question_id);
+        const timeSpent = progressRes.progress.reduce((acc: any, curr: any) => {
+          acc[curr.question_id] = curr.time_taken;
+          return acc;
+        }, {});
+        
+        setUserProgress({
+          completedQuestions,
+          timeSpent,
+          streakDays: progressRes.stats?.streak || 0,
+          lastActivityDate: null
+        });
+      }
+    } catch (progressErr) {
+      console.warn("Failed to load progress from backend, using local:", progressErr);
+    }
+  };
+
   // Check authentication on app load
   useEffect(() => {
     const checkAuth = async () => {
@@ -182,6 +204,7 @@ export default function App() {
         if (response && response.user) {
           setIsAuthenticated(true);
           setUser(response.user);
+          await fetchAndSyncProgress();
         }
       } catch (error) {
         console.error('Error fetching current user:', error);
@@ -3034,11 +3057,12 @@ def minMeetingRooms(intervals):
       ),
   };
 
-  const handleAuthSuccess = (userData: any) => {
+  const handleAuthSuccess = async (userData: any) => {
     setIsAuthenticated(true);
     setUser(userData);
     // Disable demo mode on successful login
     localStorage.removeItem('faangify-demo-mode');
+    await fetchAndSyncProgress();
   };
 
   const toggleTheme = () => {
@@ -3067,7 +3091,7 @@ def minMeetingRooms(intervals):
     );
   };
 
-  const handleQuestionComplete = (
+  const handleQuestionComplete = async (
     questionId: string,
     code: string,
     timeTaken: number,
@@ -3084,6 +3108,21 @@ def minMeetingRooms(intervals):
       },
     };
     saveProgress(newProgress);
+    
+    // Sync to backend if not in demo mode
+    if (localStorage.getItem('faangify-demo-mode') !== 'true') {
+      try {
+        await progressAPI.completeQuestion({
+          question_id: questionId,
+          code,
+          time_taken: timeTaken,
+          language: 'python'
+        });
+      } catch (error) {
+        console.warn("Failed to sync completed question to backend:", error);
+      }
+    }
+    
     setCurrentView("questions");
   };
 

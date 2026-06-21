@@ -2,7 +2,8 @@
  * API Client for FAANGify Backend
  * 
  * This module provides functions to interact with the Flask backend API.
- * Replace localStorage usage with these API calls.
+ * All API sections: Auth, Progress, Bookmarks, StudyNotes, StudySessions,
+ * Flashcards, Coding, Resume, Interview
  */
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
@@ -10,6 +11,11 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
 // Helper function to get auth token
 const getAuthToken = (): string | null => {
   return localStorage.getItem('faangify-token');
+};
+
+// Check if in demo mode
+const isDemoMode = (): boolean => {
+  return localStorage.getItem('faangify-demo-mode') === 'true';
 };
 
 // Helper function to handle API responses
@@ -31,6 +37,11 @@ const handleFetchError = (error: Error) => {
 
 // Helper function to make authenticated requests
 const authFetch = async (url: string, options: RequestInit = {}) => {
+  // In demo mode, throw to trigger fallback behavior
+  if (isDemoMode() && !url.includes('/auth/')) {
+    throw new Error('Demo mode - using local data');
+  }
+
   const token = getAuthToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -45,6 +56,29 @@ const authFetch = async (url: string, options: RequestInit = {}) => {
     const response = await fetch(`${API_BASE_URL}${url}`, {
       ...options,
       headers,
+    });
+    
+    return handleResponse(response);
+  } catch (error) {
+    handleFetchError(error as Error);
+  }
+};
+
+// Helper for multipart form data (file uploads)
+const authFetchMultipart = async (url: string, formData: FormData) => {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {};
+  
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  // Don't set Content-Type - browser will set it with boundary for FormData
+  
+  try {
+    const response = await fetch(`${API_BASE_URL}${url}`, {
+      method: 'POST',
+      headers,
+      body: formData,
     });
     
     return handleResponse(response);
@@ -76,6 +110,7 @@ export const authAPI = {
     // Store token
     if (data.access_token) {
       localStorage.setItem('faangify-token', data.access_token);
+      localStorage.removeItem('faangify-demo-mode');
     }
     
     return data;
@@ -97,6 +132,7 @@ export const authAPI = {
     // Store token
     if (data.access_token) {
       localStorage.setItem('faangify-token', data.access_token);
+      localStorage.removeItem('faangify-demo-mode');
     }
     
     return data;
@@ -119,6 +155,7 @@ export const authAPI = {
     // Store token
     if (data.access_token) {
       localStorage.setItem('faangify-token', data.access_token);
+      localStorage.removeItem('faangify-demo-mode');
     }
     
     return data;
@@ -153,6 +190,8 @@ export const authAPI = {
    */
   logout: () => {
     localStorage.removeItem('faangify-token');
+    localStorage.removeItem('faangify-demo-mode');
+    localStorage.removeItem('faangify-user');
   },
 };
 
@@ -351,20 +390,73 @@ export const studySessionsAPI = {
 };
 
 // ============================================================================
-// FLASHCARDS API
+// FLASHCARDS API (flat model - matches FlashcardsPage.tsx)
 // ============================================================================
 
 export const flashcardsAPI = {
   /**
-   * Get all flashcard decks
+   * Get all flashcards (flat, no deck grouping)
    */
+  getFlashcards: async () => {
+    return authFetch('/flashcards/all');
+  },
+
+  /**
+   * Create a new flashcard
+   */
+  createFlashcard: async (cardData: {
+    question: string;
+    answer: string;
+    category?: string;
+    difficulty?: string;
+    tags?: string[];
+  }) => {
+    return authFetch('/flashcards/create', {
+      method: 'POST',
+      body: JSON.stringify(cardData),
+    });
+  },
+
+  /**
+   * Update a flashcard
+   */
+  updateFlashcard: async (cardId: string, updateData: {
+    question?: string;
+    answer?: string;
+    category?: string;
+    difficulty?: string;
+    tags?: string[];
+  }) => {
+    return authFetch(`/flashcards/${cardId}/update`, {
+      method: 'PUT',
+      body: JSON.stringify(updateData),
+    });
+  },
+
+  /**
+   * Delete a flashcard
+   */
+  deleteFlashcard: async (cardId: string) => {
+    return authFetch(`/flashcards/${cardId}/delete`, {
+      method: 'DELETE',
+    });
+  },
+
+  /**
+   * Record review result (correct/incorrect)
+   */
+  recordReview: async (cardId: string, correct: boolean) => {
+    return authFetch(`/flashcards/${cardId}/record-review`, {
+      method: 'POST',
+      body: JSON.stringify({ correct }),
+    });
+  },
+
+  // Deck-based endpoints (legacy)
   getDecks: async () => {
     return authFetch('/flashcards/decks');
   },
 
-  /**
-   * Create a new deck
-   */
   createDeck: async (deckData: {
     name: string;
     description?: string;
@@ -376,16 +468,10 @@ export const flashcardsAPI = {
     });
   },
 
-  /**
-   * Get cards in a deck
-   */
   getCards: async (deckId: string) => {
-    return authFetch(`/flashcards/${deckId}`);
+    return authFetch(`/flashcards/deck/${deckId}`);
   },
 
-  /**
-   * Create a new flashcard
-   */
   createCard: async (cardData: {
     deck_id: string;
     front: string;
@@ -397,14 +483,165 @@ export const flashcardsAPI = {
     });
   },
 
-  /**
-   * Review a flashcard (spaced repetition)
-   */
   reviewCard: async (cardId: string, quality: number) => {
     return authFetch(`/flashcards/${cardId}/review`, {
       method: 'POST',
       body: JSON.stringify({ quality }),
     });
+  },
+};
+
+// ============================================================================
+// CODING API (code execution via Judge0)
+// ============================================================================
+
+export const codingAPI = {
+  /**
+   * Submit code for execution with test cases
+   */
+  submitCode: async (submissionData: {
+    code: string;
+    language: string;
+    problemId?: string;
+    stdin?: string;
+    testCases?: Array<{ input: string; expected_output: string }>;
+  }) => {
+    return authFetch('/coding/submit', {
+      method: 'POST',
+      body: JSON.stringify(submissionData),
+    });
+  },
+
+  /**
+   * Run code without saving (for testing/playground)
+   */
+  runCode: async (runData: {
+    code: string;
+    language: string;
+    stdin?: string;
+  }) => {
+    return authFetch('/coding/run', {
+      method: 'POST',
+      body: JSON.stringify(runData),
+    });
+  },
+
+  /**
+   * Get supported languages
+   */
+  getLanguages: async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/coding/languages`);
+      return handleResponse(response);
+    } catch (error) {
+      handleFetchError(error as Error);
+    }
+  },
+
+  /**
+   * Get user's submission history
+   */
+  getSubmissions: async (problemId?: string, limit?: number) => {
+    const params = new URLSearchParams();
+    if (problemId) params.append('problemId', problemId);
+    if (limit) params.append('limit', limit.toString());
+    
+    return authFetch(`/coding/submissions?${params.toString()}`);
+  },
+
+  /**
+   * Get async submission status
+   */
+  getSubmissionStatus: async (token: string) => {
+    return authFetch(`/coding/status/${token}`);
+  },
+};
+
+// ============================================================================
+// RESUME API
+// ============================================================================
+
+export const resumeAPI = {
+  /**
+   * Upload and analyze resume
+   */
+  uploadResume: async (file: File, targetCompany?: string, targetRole?: string) => {
+    const formData = new FormData();
+    formData.append('resume', file);
+    if (targetCompany) formData.append('targetCompany', targetCompany);
+    if (targetRole) formData.append('targetRole', targetRole);
+    
+    return authFetchMultipart('/resume/upload', formData);
+  },
+
+  /**
+   * Get analysis for a specific resume
+   */
+  getAnalysis: async (resumeId: string) => {
+    return authFetch(`/resume/analyze/${resumeId}`);
+  },
+
+  /**
+   * List user's uploaded resumes
+   */
+  listResumes: async () => {
+    return authFetch('/resume/list');
+  },
+};
+
+// ============================================================================
+// INTERVIEW API (Mock Interview)
+// ============================================================================
+
+export const interviewAPI = {
+  /**
+   * Start a new mock interview session
+   */
+  startSession: async (sessionData: {
+    interview_type?: string;
+    company?: string;
+    questions?: string[];
+    duration_minutes?: number;
+  }) => {
+    return authFetch('/interview/start', {
+      method: 'POST',
+      body: JSON.stringify(sessionData),
+    });
+  },
+
+  /**
+   * Upload audio/video for interview analysis
+   */
+  uploadMedia: async (file: File, sessionId: string) => {
+    const formData = new FormData();
+    formData.append('media', file);
+    formData.append('session_id', sessionId);
+    
+    return authFetchMultipart('/interview/upload', formData);
+  },
+
+  /**
+   * Analyze interview and generate report
+   */
+  analyzeInterview: async (sessionId: string) => {
+    return authFetch('/interview/analyze', {
+      method: 'POST',
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+  },
+
+  /**
+   * Get interview report
+   */
+  getReport: async (sessionId: string) => {
+    return authFetch(`/interview/${sessionId}/report`);
+  },
+
+  /**
+   * Get interview history
+   */
+  getHistory: async () => {
+    return authFetch('/interview/history');
   },
 };
 
@@ -428,5 +665,8 @@ export default {
   studyNotes: studyNotesAPI,
   studySessions: studySessionsAPI,
   flashcards: flashcardsAPI,
+  coding: codingAPI,
+  resume: resumeAPI,
+  interview: interviewAPI,
   healthCheck,
 };

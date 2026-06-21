@@ -33,6 +33,7 @@ import {
   User,
   AlertTriangle
 } from "lucide-react";
+import { interviewAPI } from "../utils/api";
 
 interface MockInterviewBotProps {
   selectedCompany?: string;
@@ -172,14 +173,68 @@ export function MockInterviewBot({ selectedCompany = "Google", onBack }: MockInt
     headPosition: 'center' as 'center' | 'left' | 'right' | 'down',
     engagement: 0
   });
+  const [sessionId, setSessionId] = useState<string | null>(null);
+
+  const mapReportToFeedback = (report: any): InterviewFeedback => {
+    const voiceBreakdown = report.voice_score?.breakdown || {};
+    const transAnalysis = report.transcript_analysis || {};
+    const audioAnalysis = report.audio_analysis || {};
+    
+    return {
+      overall_score: Math.round(report.overall_score || 80),
+      voice_analysis: {
+        pace: Math.round(report.voice_score?.words_per_minute || 140),
+        clarity: Math.round(voiceBreakdown.speaking_rate?.score || 85),
+        confidence: Math.round(voiceBreakdown.quantification?.score || 80),
+        filler_words: transAnalysis.filler_word_count || 0,
+        pauses: audioAnalysis.num_pauses || 0,
+        volume: Math.round(audioAnalysis.average_volume * 1000) || 75
+      },
+      behavioral_analysis: {
+        structure: Math.round((transAnalysis.star_method_score || 0.8) * 100),
+        specificity: transAnalysis.has_metrics ? 90 : 70,
+        leadership: transAnalysis.technical_keyword_count > 2 ? 85 : 70,
+        collaboration: report.behavior_metrics?.posture_score || 80,
+        problem_solving: Math.round((voiceBreakdown.technical_content?.score || 8) * 10),
+        cultural_fit: report.behavior_metrics?.eye_contact_score || 75
+      },
+      facial_analysis: {
+        eye_contact: report.behavior_metrics?.eye_contact_score || 80,
+        smile_frequency: report.behavior_metrics?.posture_score || 75,
+        confidence_score: report.behavior_metrics?.confidence_score || 80,
+        posture_score: report.behavior_metrics?.posture_score || 80,
+        engagement_level: report.behavior_metrics?.confidence_score || 85,
+        nervousness_indicators: 15
+      },
+      strengths: [
+        "Clear vocal clarity",
+        transAnalysis.has_metrics ? "Good use of quantitative metrics in examples" : "Specific answer context provided",
+        transAnalysis.technical_keyword_count > 0 ? "Good integration of relevant technical terminology" : "Detailed narrative flow",
+      ].filter(Boolean) as string[],
+      areas_for_improvement: [
+        transAnalysis.filler_percentage > 5 ? "Reduce use of filler words" : null,
+        transAnalysis.star_method_score < 0.75 ? "Use the STAR method structure more consistently" : null,
+        !transAnalysis.has_metrics ? "Add more concrete metrics or outcomes" : null,
+      ].filter(Boolean) as string[],
+      specific_suggestions: report.suggestions || [
+        "Practice using the STAR method structure",
+        "Add measurable achievements to your behavioral answers"
+      ],
+      next_practice_focus: [
+        "STAR method structure mastery",
+        "Reducing filler word occurrences",
+        "Integrating more numeric results in your stories"
+      ]
+    };
+  };
   
-  const recordingInterval = useRef<NodeJS.Timeout>();
+  const recordingInterval = useRef<NodeJS.Timeout | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const facialAnalysisInterval = useRef<NodeJS.Timeout>();
+  const facialAnalysisInterval = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     // Initialize with company-specific questions
@@ -358,7 +413,33 @@ export function MockInterviewBot({ selectedCompany = "Google", onBack }: MockInt
     stopFacialAnalysis();
     
     // Process the recording and generate feedback
-    setTimeout(() => {
+    setTimeout(async () => {
+      if (sessionId && recordedChunksRef.current.length > 0) {
+        try {
+          setIsCameraActive(false);
+          
+          // Construct file from video chunks
+          const videoBlob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
+          const videoFile = new File([videoBlob], 'interview.webm', { type: 'video/webm' });
+          
+          // Upload video to server
+          await interviewAPI.uploadMedia(videoFile, sessionId);
+          
+          // Run analysis
+          const response = await interviewAPI.analyzeInterview(sessionId);
+          if (response && response.report) {
+            const feedback = mapReportToFeedback(response.report);
+            setInterviewFeedback(feedback);
+            setCurrentPhase('feedback');
+            stopCamera();
+            return;
+          }
+        } catch (error) {
+          console.warn("Backend interview analysis failed, falling back to mock:", error);
+        }
+      }
+      
+      // Fallback
       generateMockFeedback();
     }, 1000);
   };
@@ -432,6 +513,21 @@ export function MockInterviewBot({ selectedCompany = "Google", onBack }: MockInt
     const cameraEnabled = await requestCameraPermission();
     if (cameraEnabled) {
       setCurrentPhase('recording');
+      
+      try {
+        const sessionData = {
+          interview_type: question.category,
+          company: selectedCompany,
+          questions: [question.question],
+          duration_minutes: question.timeLimit / 60
+        };
+        const response = await interviewAPI.startSession(sessionData);
+        if (response && response.session_id) {
+          setSessionId(response.session_id);
+        }
+      } catch (error) {
+        console.warn("Failed to start backend interview session:", error);
+      }
     }
   };
 
@@ -441,6 +537,7 @@ export function MockInterviewBot({ selectedCompany = "Google", onBack }: MockInt
     setInterviewFeedback(null);
     setIsRecording(false);
     setRecordingTime(0);
+    setSessionId(null);
     stopCamera();
     recordedChunksRef.current = [];
   };

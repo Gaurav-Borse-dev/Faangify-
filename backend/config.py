@@ -14,7 +14,7 @@ class Config:
     
     # JWT
     JWT_SECRET_KEY = os.getenv('JWT_SECRET_KEY', 'jwt-secret-key-change-in-production')
-    JWT_ACCESS_TOKEN_EXPIRES = timedelta(days=int(os.getenv('JWT_ACCESS_TOKEN_EXPIRES', '7')))
+    JWT_ACCESS_TOKEN_EXPIRES = timedelta(seconds=int(os.getenv('JWT_ACCESS_TOKEN_EXPIRES', '86400')))
     JWT_ALGORITHM = 'HS256'
     
     # MongoDB
@@ -45,7 +45,7 @@ class Config:
     # File uploads
     MAX_CONTENT_LENGTH = int(os.getenv('MAX_CONTENT_LENGTH', '16777216'))  # 16MB
     UPLOAD_FOLDER = os.getenv('UPLOAD_FOLDER', 'uploads')
-    ALLOWED_RESUME_EXTENSIONS = {'pdf', 'doc', 'docx'}
+    ALLOWED_RESUME_EXTENSIONS = {'pdf', 'doc', 'docx', 'txt'}
     ALLOWED_MEDIA_EXTENSIONS = {'mp4', 'wav', 'mp3', 'webm', 'm4a'}
     
     # NLP

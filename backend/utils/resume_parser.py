@@ -4,9 +4,20 @@ Resume parser for extracting text and information from PDF and DOCX files
 import os
 import re
 from typing import Dict, List, Optional
-import PyPDF2
-from docx import Document
-from pdfminer.high_level import extract_text as pdf_extract_text
+try:
+    import PyPDF2
+except ImportError:
+    PyPDF2 = None
+
+try:
+    from docx import Document
+except ImportError:
+    Document = None
+
+try:
+    from pdfminer.high_level import extract_text as pdf_extract_text
+except ImportError:
+    pdf_extract_text = None
 
 
 def extract_text_from_pdf(file_path: str) -> str:
@@ -19,6 +30,9 @@ def extract_text_from_pdf(file_path: str) -> str:
     Returns:
         Extracted text content
     """
+    if PyPDF2 is None or pdf_extract_text is None:
+        raise ImportError("PDF parsing dependencies (PyPDF2, pdfminer.six) are not installed. Please install them to parse PDF resumes.")
+        
     try:
         # Try PyPDF2 first (faster)
         with open(file_path, 'rb') as file:
@@ -47,6 +61,9 @@ def extract_text_from_docx(file_path: str) -> str:
     Returns:
         Extracted text content
     """
+    if Document is None:
+        raise ImportError("DOCX parsing dependencies (python-docx) are not installed. Please install them to parse DOCX resumes.")
+        
     try:
         doc = Document(file_path)
         text = "\n".join([paragraph.text for paragraph in doc.paragraphs])
@@ -72,6 +89,13 @@ def extract_text(file_path: str) -> str:
         return extract_text_from_pdf(file_path)
     elif ext in ['.docx', '.doc']:
         return extract_text_from_docx(file_path)
+    elif ext == '.txt':
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                return f.read().strip()
+        except UnicodeDecodeError:
+            with open(file_path, 'r', encoding='latin-1') as f:
+                return f.read().strip()
     else:
         raise ValueError(f"Unsupported file format: {ext}")
 

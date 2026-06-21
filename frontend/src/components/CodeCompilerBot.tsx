@@ -42,6 +42,7 @@ import {
   BookOpen,
   ArrowLeft,
 } from "lucide-react";
+import { codingAPI } from "../utils/api";
 
 interface Question {
   id: string;
@@ -288,12 +289,33 @@ export function CodeCompilerBot({ question, onBack, onComplete }: CodeCompilerBo
   const handleRunCode = async () => {
     setIsRunning(true);
     setOutput("");
+    setTestResults([]); // Clear test results when running general code
     
-    // Simulate code execution
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    
-    // Mock output
-    const mockOutput = `Executing ${selectedLanguage} code...
+    try {
+      const response = await codingAPI.runCode({
+        code,
+        language: selectedLanguage,
+      });
+      
+      if (response && (response.output || response.error)) {
+        let executionOutput = "";
+        if (response.output) {
+          executionOutput += response.output;
+        }
+        if (response.error) {
+          executionOutput += (executionOutput ? "\n" : "") + "Error:\n" + response.error;
+        }
+        setOutput(executionOutput || `Code executed successfully with status: ${response.status}`);
+      } else {
+        throw new Error("No output received from execution API");
+      }
+    } catch (error) {
+      console.warn("Backend code execution failed, falling back to simulation:", error);
+      // Simulate code execution
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      
+      // Mock output
+      const mockOutput = `Executing ${selectedLanguage} code...
 
 Code compiled successfully! ✓
 
@@ -301,48 +323,81 @@ Sample test case:
 Input: ${question.examples[0]?.input || "N/A"}
 Output: ${question.examples[0]?.output || "N/A"}
 
-Note: This is a frontend simulation. In production, code would be executed on a secure backend server.`;
-    
-    setOutput(mockOutput);
-    setIsRunning(false);
+Note: Demo Mode code simulation. The backend execution API is offline or not configured.`;
+      
+      setOutput(mockOutput);
+    } finally {
+      setIsRunning(false);
+    }
   };
 
   const handleRunTests = async () => {
     setIsRunning(true);
     setTestResults([]);
+    setOutput("");
     
-    // Simulate running test cases
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    
-    const testCases = question.testCases || question.examples.map((ex, idx) => ({
+    const testCases = question.testCases || question.examples.map((ex) => ({
       input: ex.input,
       expectedOutput: ex.output,
       hidden: false,
     }));
-
-    // Mock test results
-    const results = testCases.map((tc, idx) => ({
-      id: idx + 1,
-      passed: Math.random() > 0.3, // 70% pass rate for demo
-      input: tc.input,
-      expectedOutput: tc.expectedOutput,
-      actualOutput: tc.expectedOutput, // In real scenario, this would be from execution
-      hidden: tc.hidden || false,
-      runtime: `${Math.floor(Math.random() * 100)}ms`,
-    }));
+    
+    let results: any[] = [];
+    
+    try {
+      const mappedTestCases = testCases.map((tc) => ({
+        input: tc.input,
+        expected_output: tc.expectedOutput,
+      }));
+      
+      const response = await codingAPI.submitCode({
+        code,
+        language: selectedLanguage,
+        problemId: question.id,
+        testCases: mappedTestCases,
+      });
+      
+      if (response && response.all_results) {
+        results = response.all_results.map((r: any, idx: number) => ({
+          id: idx + 1,
+          passed: r.passed,
+          input: testCases[idx]?.input || "",
+          expectedOutput: testCases[idx]?.expectedOutput || "",
+          actualOutput: r.actual_output || "",
+          hidden: testCases[idx]?.hidden || false,
+          runtime: `${Math.round((r.time || 0) * 1000)}ms`,
+        }));
+      } else {
+        throw new Error("Invalid response format from coding API");
+      }
+    } catch (error) {
+      console.warn("Backend run tests failed, falling back to simulation:", error);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      
+      results = testCases.map((tc, idx) => ({
+        id: idx + 1,
+        passed: Math.random() > 0.3,
+        input: tc.input,
+        expectedOutput: tc.expectedOutput,
+        actualOutput: tc.expectedOutput,
+        hidden: tc.hidden || false,
+        runtime: `${Math.floor(Math.random() * 100)}ms`,
+      }));
+    }
     
     setTestResults(results);
     setIsRunning(false);
+    return results;
   };
 
   const handleSubmit = async () => {
     setIsRunning(true);
     
-    // Run all tests
-    await handleRunTests();
+    // Run all tests and get results
+    const results = await handleRunTests();
     
     // Check if all tests passed
-    const allPassed = testResults.every((r) => r.passed);
+    const allPassed = results.length > 0 && results.every((r) => r.passed);
     
     if (allPassed && onComplete) {
       onComplete(code, timer);

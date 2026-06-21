@@ -13,12 +13,13 @@ def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
     
-    # CORS Configuration
+    # CORS Configuration - use explicit origins (wildcard + credentials is invalid per CORS spec)
+    cors_origins = app.config.get('CORS_ORIGINS', ['http://localhost:3000', 'http://localhost:5173'])
     CORS(app, resources={
-        r"/*": {
-            "origins": "*",
+        r"/api/*": {
+            "origins": cors_origins,
             "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-            "allow_headers": ["Content-Type", "Authorization", "Access-Control-Allow-Credentials"],
+            "allow_headers": ["Content-Type", "Authorization"],
             "expose_headers": ["Content-Type", "Authorization"],
             "supports_credentials": True
         }
@@ -63,6 +64,7 @@ def create_app():
     from routes.study_notes import study_notes_bp
     from routes.flashcards import flashcards_bp
     from routes.study_sessions import study_sessions_bp
+    from routes.submissions import submissions_bp
     
     app.register_blueprint(auth_bp)
     app.register_blueprint(resume_bp)
@@ -74,6 +76,7 @@ def create_app():
     app.register_blueprint(study_notes_bp)
     app.register_blueprint(flashcards_bp)
     app.register_blueprint(study_sessions_bp)
+    app.register_blueprint(submissions_bp)
     
     # Create upload directories
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)

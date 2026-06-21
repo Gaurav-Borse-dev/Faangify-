@@ -1,10 +1,14 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from models.database import get_db
-from datetime import datetime
+from datetime import datetime, timedelta
 from bson import ObjectId
 
 flashcards_bp = Blueprint('flashcards', __name__, url_prefix='/api/flashcards')
+
+# ==============================================================================
+# DECK-BASED ENDPOINTS (original)
+# ==============================================================================
 
 @flashcards_bp.route('/decks', methods=['GET'])
 @jwt_required()
@@ -51,7 +55,8 @@ def create_deck():
         
         result = db.flashcard_decks.insert_one(deck_data)
         deck_data['id'] = str(result.inserted_id)
-        del deck_data['_id']
+        if '_id' in deck_data:
+            del deck_data['_id']
         
         return jsonify({
             'message': 'Deck created successfully',
@@ -61,9 +66,9 @@ def create_deck():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-@flashcards_bp.route('/<deck_id>', methods=['GET'])
+@flashcards_bp.route('/deck/<deck_id>', methods=['GET'])
 @jwt_required()
-def get_cards(deck_id):
+def get_cards_in_deck(deck_id):
     """Get all flashcards in a deck"""
     try:
         user_id = get_jwt_identity()
@@ -79,7 +84,7 @@ def get_cards(deck_id):
             del card['_id']
             if 'created_at' in card:
                 card['created_at'] = card['created_at'].isoformat()
-            if 'next_review' in card:
+            if 'next_review' in card and isinstance(card['next_review'], datetime):
                 card['next_review'] = card['next_review'].isoformat()
         
         return jsonify({'cards': cards}), 200
@@ -89,8 +94,8 @@ def get_cards(deck_id):
 
 @flashcards_bp.route('/', methods=['POST'])
 @jwt_required()
-def create_card():
-    """Create a new flashcard"""
+def create_card_in_deck():
+    """Create a new flashcard in a deck"""
     try:
         user_id = get_jwt_identity()
         data = request.get_json()
@@ -118,13 +123,17 @@ def create_card():
         result = db.flashcards.insert_one(card_data)
         
         # Update deck card count
-        db.flashcard_decks.update_one(
-            {'_id': ObjectId(data['deck_id'])},
-            {'$inc': {'card_count': 1}}
-        )
+        try:
+            db.flashcard_decks.update_one(
+                {'_id': ObjectId(data['deck_id'])},
+                {'$inc': {'card_count': 1}}
+            )
+        except Exception:
+            pass
         
         card_data['id'] = str(result.inserted_id)
-        del card_data['_id']
+        if '_id' in card_data:
+            del card_data['_id']
         
         return jsonify({
             'message': 'Card created successfully',
@@ -179,9 +188,7 @@ def review_card(card_id):
         ease_factor = ease_factor + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02))
         ease_factor = max(1.3, ease_factor)
         
-        next_review = datetime.utcnow()
-        from datetime import timedelta
-        next_review += timedelta(days=interval)
+        next_review = datetime.utcnow() + timedelta(days=interval)
         
         db.flashcards.update_one(
             {'_id': ObjectId(card_id)},
@@ -197,6 +204,180 @@ def review_card(card_id):
         return jsonify({
             'message': 'Card reviewed successfully',
             'next_review': next_review.isoformat()
+        }), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+# ==============================================================================
+# FLAT-MODEL ENDPOINTS (used by FlashcardsPage.tsx frontend)
+# ==============================================================================
+
+@flashcards_bp.route('/all', methods=['GET'])
+@jwt_required()
+def get_all_flashcards():
+    """Get all flashcards for user (flat model, no deck grouping)"""
+    try:
+        user_id = get_jwt_identity()
+        db = get_db().db
+        
+        cards = list(db.user_flashcards.find({'user_id': user_id}).sort('created_at', -1))
+        
+        for card in cards:
+            card['id'] = str(card['_id'])
+            del card['_id']
+            if 'created_at' in card and isinstance(card['created_at'], datetime):
+                card['created_at'] = card['created_at'].isoformat()
+            if 'lastReviewed' in card and isinstance(card['lastReviewed'], datetime):
+                card['lastReviewed'] = card['lastReviewed'].isoformat()
+        
+        return jsonify({'flashcards': cards}), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@flashcards_bp.route('/create', methods=['POST'])
+@jwt_required()
+def create_flashcard():
+    """Create a single flashcard (flat model)"""
+    try:
+        user_id = get_jwt_identity()
+        data = request.get_json()
+        
+        if not data.get('question') or not data.get('answer'):
+            return jsonify({'error': 'question and answer are required'}), 400
+        
+        db = get_db().db
+        
+        card_data = {
+            'user_id': user_id,
+            'question': data['question'],
+            'answer': data['answer'],
+            'category': data.get('category', 'general'),
+            'difficulty': data.get('difficulty', 'Medium'),
+            'tags': data.get('tags', []),
+            'masteryLevel': 0,
+            'timesReviewed': 0,
+            'timesCorrect': 0,
+            'lastReviewed': None,
+            'created_at': datetime.utcnow()
+        }
+        
+        result = db.user_flashcards.insert_one(card_data)
+        card_data['id'] = str(result.inserted_id)
+        if '_id' in card_data:
+            del card_data['_id']
+        if isinstance(card_data.get('created_at'), datetime):
+            card_data['created_at'] = card_data['created_at'].isoformat()
+        
+        return jsonify({
+            'message': 'Flashcard created successfully',
+            'flashcard': card_data
+        }), 201
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@flashcards_bp.route('/<card_id>/update', methods=['PUT'])
+@jwt_required()
+def update_flashcard(card_id):
+    """Update a flashcard (flat model)"""
+    try:
+        user_id = get_jwt_identity()
+        data = request.get_json()
+        
+        db = get_db().db
+        
+        # Verify ownership
+        card = db.user_flashcards.find_one({
+            '_id': ObjectId(card_id),
+            'user_id': user_id
+        })
+        
+        if not card:
+            return jsonify({'error': 'Flashcard not found'}), 404
+        
+        allowed_fields = ['question', 'answer', 'category', 'difficulty', 'tags']
+        update_data = {k: v for k, v in data.items() if k in allowed_fields}
+        update_data['updated_at'] = datetime.utcnow()
+        
+        db.user_flashcards.update_one(
+            {'_id': ObjectId(card_id)},
+            {'$set': update_data}
+        )
+        
+        return jsonify({'message': 'Flashcard updated successfully'}), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@flashcards_bp.route('/<card_id>/delete', methods=['DELETE'])
+@jwt_required()
+def delete_flashcard(card_id):
+    """Delete a flashcard (flat model)"""
+    try:
+        user_id = get_jwt_identity()
+        db = get_db().db
+        
+        result = db.user_flashcards.delete_one({
+            '_id': ObjectId(card_id),
+            'user_id': user_id
+        })
+        
+        if result.deleted_count == 0:
+            return jsonify({'error': 'Flashcard not found'}), 404
+        
+        return jsonify({'message': 'Flashcard deleted successfully'}), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@flashcards_bp.route('/<card_id>/record-review', methods=['POST'])
+@jwt_required()
+def record_flashcard_review(card_id):
+    """Record a review result for a flashcard (flat model)"""
+    try:
+        user_id = get_jwt_identity()
+        data = request.get_json()
+        
+        correct = data.get('correct', False)
+        
+        db = get_db().db
+        
+        card = db.user_flashcards.find_one({
+            '_id': ObjectId(card_id),
+            'user_id': user_id
+        })
+        
+        if not card:
+            return jsonify({'error': 'Flashcard not found'}), 404
+        
+        times_reviewed = card.get('timesReviewed', 0) + 1
+        times_correct = card.get('timesCorrect', 0) + (1 if correct else 0)
+        mastery_level = card.get('masteryLevel', 0)
+        
+        # Adjust mastery level
+        if correct:
+            mastery_level = min(100, mastery_level + 10)
+        else:
+            mastery_level = max(0, mastery_level - 5)
+        
+        db.user_flashcards.update_one(
+            {'_id': ObjectId(card_id)},
+            {'$set': {
+                'timesReviewed': times_reviewed,
+                'timesCorrect': times_correct,
+                'masteryLevel': mastery_level,
+                'lastReviewed': datetime.utcnow()
+            }}
+        )
+        
+        return jsonify({
+            'message': 'Review recorded',
+            'timesReviewed': times_reviewed,
+            'timesCorrect': times_correct,
+            'masteryLevel': mastery_level
         }), 200
         
     except Exception as e:
