@@ -182,21 +182,22 @@ export default function App() {
   // Check authentication on app load
   useEffect(() => {
     const checkAuth = async () => {
-      // Skip if already in demo mode
-      if (localStorage.getItem('faangify-demo-mode') === 'true') {
-        setIsCheckingAuth(false);
-        return;
-      }
-      
-      // Check for OAuth callback token in URL
+      // Check for OAuth callback token in URL first
       const urlParams = new URLSearchParams(window.location.search);
       const token = urlParams.get('token');
       
       if (token) {
-        // Store token from OAuth callback
+        // Store token from OAuth callback and disable demo mode
         localStorage.setItem('faangify-token', token);
+        localStorage.removeItem('faangify-demo-mode');
         // Clear the URL
         window.history.replaceState({}, document.title, window.location.pathname);
+      }
+
+      // Now skip if in demo mode
+      if (localStorage.getItem('faangify-demo-mode') === 'true') {
+        setIsCheckingAuth(false);
+        return;
       }
       
       try {

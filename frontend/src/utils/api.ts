@@ -64,8 +64,12 @@ const authFetch = async (url: string, options: RequestInit = {}) => {
   }
 };
 
-// Helper for multipart form data (file uploads)
 const authFetchMultipart = async (url: string, formData: FormData) => {
+  // In demo mode, throw to trigger fallback behavior
+  if (isDemoMode() && !url.includes('/auth/')) {
+    throw new Error('Demo mode - using local data');
+  }
+
   const token = getAuthToken();
   const headers: Record<string, string> = {};
   
