@@ -6,7 +6,13 @@ class Database:
     """MongoDB Database Connection Manager"""
     
     def __init__(self, uri, db_name):
-        self.client = MongoClient(uri)
+        kwargs = {}
+        try:
+            import certifi
+            kwargs['tlsCAFile'] = certifi.where()
+        except ImportError:
+            pass
+        self.client = MongoClient(uri, **kwargs)
         self.db = self.client[db_name]
         self._create_indexes()
     
